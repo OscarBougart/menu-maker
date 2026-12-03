@@ -502,9 +502,42 @@ function SelectionBox({ layoutPath, scale, width, currentX, onEdit, onSnapshot, 
 
 // Editable span: locked until double-clicked, then fully editable.
 // contentEditable is always true so toggling it never wipes the browser selection.
+// Clean up text read back from a contentEditable: browsers insert
+// non-breaking spaces and stray trailing newlines, and single-line
+// fields must never end up with line breaks.
+// Read the typed text straight from the DOM. innerText depends on layout and
+// CSS (e.g. it drops line breaks while the page has user-select: none during
+// a block mousedown), so walk the nodes instead: <br> and block elements
+// (Chrome wraps new lines in <div>) become newlines.
+function readText(el) {
+  let out = '';
+  const walk = (node) => {
+    for (const ch of node.childNodes) {
+      if (ch.nodeType === 3) out += ch.data;
+      else if (ch.nodeName === 'BR') out += '\n';
+      else if (ch.nodeType === 1) {
+        const block = /^(DIV|P|LI)$/.test(ch.nodeName);
+        if (block && out && !out.endsWith('\n')) out += '\n';
+        walk(ch);
+        if (block && !out.endsWith('\n')) out += '\n';
+      }
+    }
+  };
+  walk(el);
+  return out;
+}
+
+function cleanText(raw, multiline) {
+  let t = (raw ?? '').replace(/ /g, ' ');
+  t = multiline ? t.replace(/[ \t]+\n/g, '\n') : t.replace(/\s*\n\s*/g, ' ');
+  return t.trim();
+}
+
 function Editable({ className, value, onSave, multiline = false, style, role, 'aria-label': ariaLabel }) {
   const ref = useRef(null);
   const editingRef = useRef(false);  // tracks state without causing re-renders
+  const saveRef = useRef(null);      // latest "save what's typed" for listeners/cleanup
+  const stopOutsideRef = useRef(null);
 
   // Sync prop → DOM only when not editing (editing keeps user's typed content).
   // Layout effect, not effect: the text must be in place before paint and
@@ -515,7 +548,34 @@ function Editable({ className, value, onSave, multiline = false, style, role, 'a
     }
   }, [value]);
 
+  saveRef.current = (el = ref.current) => {
+    if (!el) return;
+    const next = cleanText(readText(el), multiline);
+    // Only record a change (and an undo step) when the text really changed.
+    if (next !== cleanText(value, multiline)) onSave(next);
+    else el.innerText = value ?? '';
+  };
+
+  useEffect(() => {
+    const el = ref.current;
+    // A locked field is still contentEditable (so the browser keeps its
+    // selection), so refuse any typing, pasting or dropping into it.
+    const blockWhenLocked = (e) => { if (!editingRef.current) e.preventDefault(); };
+    el.addEventListener('beforeinput', blockWhenLocked);
+    el.addEventListener('drop', blockWhenLocked);
+    return () => {
+      el.removeEventListener('beforeinput', blockWhenLocked);
+      el.removeEventListener('drop', blockWhenLocked);
+      stopOutsideRef.current?.();
+      // If the block re-renders away while the text is being edited,
+      // keep what was typed instead of silently dropping it.
+      if (editingRef.current) { editingRef.current = false; saveRef.current(el); }
+    };
+  }, []);
+
   const lock = () => {
+    stopOutsideRef.current?.();
+    if (!ref.current) { editingRef.current = false; return; }
     ref.current.style.userSelect = 'none';
     ref.current.style.cursor = 'inherit';
     ref.current.setAttribute('data-locked', 'true');
@@ -527,6 +587,21 @@ function Editable({ className, value, onSave, multiline = false, style, role, 'a
     ref.current.style.cursor = 'text';
     ref.current.removeAttribute('data-locked');
     editingRef.current = true;
+    // Blocks call preventDefault on mousedown (for dragging), so clicking
+    // another block would not blur this field and the edit could be lost.
+    // Finish the edit on any pointerdown outside it. The blur is deferred one
+    // tick so the click's own mousedown is handled before the save re-renders
+    // the page (otherwise the click would land on a replaced element).
+    const onOutside = (e) => {
+      if (ref.current && !ref.current.contains(e.target)) {
+        setTimeout(() => { if (editingRef.current) ref.current?.blur(); }, 0);
+      }
+    };
+    document.addEventListener('pointerdown', onOutside, true);
+    stopOutsideRef.current = () => {
+      document.removeEventListener('pointerdown', onOutside, true);
+      stopOutsideRef.current = null;
+    };
   };
 
   const handleDoubleClick = (e) => {
@@ -538,10 +613,21 @@ function Editable({ className, value, onSave, multiline = false, style, role, 'a
     setTimeout(() => ref.current?.focus(), 0);
   };
 
-  const handleBlur = (e) => {
+  const handleBlur = () => {
     if (!editingRef.current) return;
-    onSave(e.currentTarget.innerText);
     lock();
+    saveRef.current();
+  };
+
+  // Paste as plain text (no fonts/colours/images from the clipboard), and
+  // keep the paste from reaching the page-level "paste an image" handler.
+  const handlePaste = (e) => {
+    e.stopPropagation();
+    e.preventDefault();
+    if (!editingRef.current) return;
+    let text = e.clipboardData?.getData('text/plain') || '';
+    if (!multiline) text = text.replace(/\s*\n\s*/g, ' ');
+    document.execCommand('insertText', false, text);
   };
 
   const handleKeyDown = (e) => {
@@ -578,6 +664,7 @@ function Editable({ className, value, onSave, multiline = false, style, role, 'a
       onBlur={handleBlur}
       onKeyDown={handleKeyDown}
       onMouseDown={handleMouseDown}
+      onPaste={handlePaste}
     />
   );
 }

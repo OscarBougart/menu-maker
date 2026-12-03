@@ -141,9 +141,12 @@ export default function App() {
 
       // Undo / redo
       if (e.ctrlKey || e.metaKey) {
-        if (e.key === 'z' && !e.shiftKey) { e.preventDefault(); undo(); return; }
-        if ((e.key === 'y') || (e.key === 'z' && e.shiftKey)) { e.preventDefault(); redo(); return; }
+        // While typing, Ctrl+Z / Ctrl+Y undo the typing itself (browser undo),
+        // not the last change to the whole menu.
         if (editing) return;
+        const k = e.key.toLowerCase();
+        if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); return; }
+        if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); redo(); return; }
         if (e.key === 'c' || e.key === 'C') { if (activeKey) { e.preventDefault(); copyElement(activeKey); } return; }
         if (e.key === 'v' || e.key === 'V') { if (clipboard) { e.preventDefault(); pasteElement(); } return; }
         if (e.key === 'd' || e.key === 'D') { if (activeKey) { e.preventDefault(); duplicateElement(activeKey); } return; }
