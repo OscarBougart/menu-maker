@@ -654,6 +654,25 @@ export default function App() {
       setBusy(false);
     }
   };
+  // PDF with real, editable text (opens in Canva with editable text boxes).
+  const saveEditablePDF = async () => {
+    const el = document.getElementById('menu-sheet');
+    if (!el) return;
+    setBusy(true);
+    setStatus('Generating editable PDF…');
+    try {
+      const { exportEditablePdf } = await import('./vectorPdf.js');
+      const base = (menu?.bar_name || 'menu').replace(/[^a-z0-9]/gi, '-').toLowerCase();
+      await exportEditablePdf(getSheets(el), `${base}-editable.pdf`);
+      setStatus('Editable PDF saved');
+    } catch (err) {
+      setError(err.message);
+      setStatus('Error: ' + err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const saveMenu = () => {
     if (!menu) return;
     setBusy(true);
@@ -955,6 +974,8 @@ export default function App() {
             <div className="edit-hint">Click to select · Drag corners to resize · Drag side bars for width · Double-click text to edit</div>
             <div className="export-bar">
               <button className="export-btn" onClick={saveAsPDF} disabled={busy}>Save as PDF</button>
+              <button className="export-btn" onClick={saveEditablePDF} disabled={busy}
+                title="PDF with real text — opens in Canva with editable text (test version)">Editable PDF (beta)</button>
               <button className="export-btn" onClick={saveMenu}>Save Menu</button>
               <button className="export-btn" onClick={() => saveForInstagram('post')} disabled={busy}
                 title="1080 × 1350 PNG for the Instagram feed">Insta Post</button>
